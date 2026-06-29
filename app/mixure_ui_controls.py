@@ -16,7 +16,9 @@ class ControlButton:
 
 
 BUTTON_ORDER = (
-    ("crisp_piano", "Piano"),
+    ("timbre", "Timbre"),
+    ("volume_down", "Vol -"),
+    ("volume_up", "Vol +"),
     ("prev_song", "Song -"),
     ("next_song", "Song +"),
     ("restart", "Restart"),
@@ -39,9 +41,6 @@ def build_control_buttons(
 ) -> list[ControlButton]:
     disabled_ids = disabled_ids or set()
     expanded = bool(state.get("controls_expanded", False))
-    width = 112
-    height = 48
-    gap = 8
     if not expanded:
         x0 = 24
         x1 = x0 + 150
@@ -60,18 +59,20 @@ def build_control_buttons(
         ]
 
     del frame_width
-    width = 184
-    height = 50
-    gap = 8
+    width = 164
+    height = 38
+    gap = 5
     x = 24
-    y = 86
+    y = 58
     buttons: list[ControlButton] = []
 
     speed_multiplier = float(state.get("guide_speed_multiplier", 1.0))
     paused = bool(state.get("guide_paused", False))
     metronome_enabled = bool(state.get("feature_toggles", {}).get("metronome", False))
-    crisp_piano_enabled = str(state.get("performance_mode", "clarinet")).lower() in {"piano", "crisp_piano"}
+    timbre_label = str(state.get("timbre_label") or state.get("base_synth_preset") or "Timbre")
+    volume_label = f"{float(state.get('max_volume', 0.80)):.2f}"
     song_label = str(state.get("guide_song_label") or "None")
+    has_song_controls = bool(state.get("has_song_controls", False))
 
     for button_id, label in BUTTON_ORDER:
         available = button_id not in disabled_ids
@@ -79,20 +80,30 @@ def build_control_buttons(
         state_text = "OK"
 
         if button_id in {"prev_song", "next_song"}:
+            if not has_song_controls:
+                continue
             state_text = song_label[:10]
         elif button_id == "pause":
+            if not has_song_controls:
+                continue
             label = "Play" if paused else "Pause"
             state_text = "PAUSED" if paused else "RUN"
             active = paused
         elif button_id in {"speed_down", "speed_up"}:
+            if not has_song_controls:
+                continue
             state_text = f"{speed_multiplier:.2f}x"
         elif button_id == "metronome":
             state_text = "ON" if metronome_enabled else "OFF"
             active = metronome_enabled
-        elif button_id == "crisp_piano":
-            state_text = "ON" if crisp_piano_enabled else "OFF"
-            active = crisp_piano_enabled
+        elif button_id == "timbre":
+            state_text = timbre_label[:10]
+            active = True
+        elif button_id in {"volume_down", "volume_up"}:
+            state_text = volume_label
         elif button_id == "restart":
+            if not has_song_controls:
+                continue
             state_text = "START"
 
         rect = (x, y, x + width, y + height)

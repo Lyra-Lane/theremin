@@ -24,7 +24,7 @@ from app.mixure_enhanced_renderer import EnhancedRenderer as MixureEnhancedRende
 from app.ui_controls import build_toggle_buttons, hit_test_button
 from app.ui_manager import UIAction, UIManager, UIPage
 from app.utils import clamp
-from app.pro_settings import apply_professional_pitch_config, apply_timbre_preset
+from app.pro_settings import apply_professional_pitch_config, apply_timbre_preset, normalise_timbre_preset, timbre_label
 from app.performance_recorder import PerformanceRecorder
 from app.mixure_calibration import PitchRangeCalibrator, apply_pitch_calibration_result
 from app.mixure_enhanced_controller import EnhancedThereminController
@@ -234,24 +234,68 @@ def _build_hybrid1_gesture_controller(config: Config, melody_controller=None, re
     )
 
 
-def _apply_basic_synth_mode(config: Config, audio_engine: AudioEngine | None, mode: str) -> str:
-    """Switch Basic Hybrid1 between 01e31 Piano and Clarinet modes."""
-    mode = str(mode or "clarinet").strip().lower()
-    mode = "piano" if mode == "piano" else "clarinet"
+TIMBRE_CYCLE = ("sustain_piano", "mixure_piano", "mixure_clarinet")
 
-    if mode == "piano":
-        apply_timbre_preset(config, "mixure_piano")
-        config.SYNTH_PRESET = "piano"
-    else:
-        apply_timbre_preset(config, "mixure_clarinet")
-        config.SYNTH_PRESET = "clarinet"
 
-    config.BASIC_HYBRID1_SYNTH_MODE = mode
+def _normalise_play_timbre(value: str | None) -> str:
+    value = str(value or "").strip().lower()
+    if value == "piano":
+        value = "mixure_piano"
+    elif value == "clarinet":
+        value = "mixure_clarinet"
+    return normalise_timbre_preset(value)
+
+
+def _performance_mode_for_timbre(preset: str) -> str:
+    return "crisp_piano" if _normalise_play_timbre(preset) == "mixure_piano" else "enhanced"
+
+
+def _set_timbre_state(state: dict, config: Config, preset: str | None) -> str:
+    preset = _normalise_play_timbre(preset)
+    state["base_synth_preset"] = preset
+    state["timbre_label"] = timbre_label(preset)
+    state["performance_mode"] = _performance_mode_for_timbre(preset)
+    state["max_volume"] = float(getattr(config, "MAX_VOLUME", 0.80))
+    return preset
+
+
+def _apply_play_timbre(
+    config: Config,
+    audio_engine: AudioEngine | None,
+    state: dict | None,
+    preset: str | None = None,
+) -> str:
+    """Apply the shared three-way timbre choice used by both play editions."""
+    preset = _normalise_play_timbre(preset or getattr(config, "PRO_TIMBRE_PRESET", "sustain_piano"))
+    apply_timbre_preset(config, preset)
+    config.SYNTH_PRESET = "clarinet" if preset == "mixure_clarinet" else "piano"
+    config.BASIC_HYBRID1_SYNTH_MODE = "clarinet" if preset == "mixure_clarinet" else "piano"
+
+    if state is not None:
+        _set_timbre_state(state, config, preset)
 
     if audio_engine is not None:
         _configure_audio(audio_engine, config)
 
-    return mode
+    return preset
+
+
+def _next_timbre_preset(current: str | None) -> str:
+    current = _normalise_play_timbre(current)
+    index = TIMBRE_CYCLE.index(current) if current in TIMBRE_CYCLE else 0
+    return TIMBRE_CYCLE[(index + 1) % len(TIMBRE_CYCLE)]
+
+
+def _adjust_max_volume(config: Config, state: dict, delta: float) -> float:
+    value = clamp(float(getattr(config, "MAX_VOLUME", 0.80)) + float(delta), 0.05, 1.0)
+    config.MAX_VOLUME = value
+    state["max_volume"] = value
+    return value
+
+
+def _apply_basic_synth_mode(config: Config, audio_engine: AudioEngine | None, mode: str) -> str:
+    """Compatibility wrapper for older Basic Hybrid1 callers."""
+    return _apply_play_timbre(config, audio_engine, None, mode)
 
 def _apply_professional_synth_mode(
     config: Config,
@@ -393,23 +437,7 @@ def _apply_professional_synth_mode(
     state: dict,
 ) -> str:
     """Bind Professional timbre selection to articulation and synth preset."""
-    selected = str(getattr(config, "PRO_TIMBRE_PRESET", "mixure_piano")).strip().lower()
-    if selected not in {"sustain_piano", "mixure_piano", "mixure_clarinet"}:
-        selected = "mixure_piano"
-
-    apply_timbre_preset(config, selected)
-
-    if selected in {"sustain_piano", "mixure_piano"}:
-        config.SYNTH_PRESET = "piano"
-        state["performance_mode"] = "crisp_piano" if selected == "mixure_piano" else "enhanced"
-    else:
-        config.SYNTH_PRESET = "clarinet"
-        state["performance_mode"] = "enhanced"
-
-    if audio_engine is not None:
-        _configure_audio(audio_engine, config)
-
-    return selected
+    return _apply_play_timbre(config, audio_engine, state, getattr(config, "PRO_TIMBRE_PRESET", "mixure_piano"))
 
 def _calibration_idle_control() -> dict:
     return {
@@ -569,7 +597,9 @@ def _build_play_session(
         state["guide_song_label"] = getattr(score_song, "label", "None") if score_song is not None else "None"
         state["guide_paused"] = False
         state["controls_menu_open_until"] = 0.0
-        state["base_synth_preset"] = str(getattr(config, "BASIC_HYBRID1_SYNTH_MODE", "clarinet"))
+        selected_timbre = _normalise_play_timbre(getattr(config, "PRO_TIMBRE_PRESET", basic_synth_mode))
+        _set_timbre_state(state, config, selected_timbre)
+        state["has_song_controls"] = True
         if bool(getattr(config, "BASIC_PITCH_CALIBRATION_ENABLED", True)):
             pitch_calibrator = PitchRangeCalibrator(
                 config,
@@ -577,6 +607,9 @@ def _build_play_session(
                 stable_delta_px=float(getattr(config, "BASIC_PITCH_CALIBRATION_STABLE_DELTA", 14.0)),
             )
     elif mode in {"trajectory", "hybrid", "hybrid1", "hybrid2"} and edition == "professional":
+        _set_timbre_state(state, config, getattr(config, "PRO_TIMBRE_PRESET", "sustain_piano"))
+        state["controls_menu_open_until"] = 0.0
+        state["has_song_controls"] = False
         if bool(getattr(config, "BASIC_PITCH_CALIBRATION_ENABLED", True)):
             pitch_calibrator = PitchRangeCalibrator(
                 config,
@@ -727,18 +760,12 @@ def _handle_actions(
                 )
                 if session["edition"] == "basic" and session["mode"] in {"hybrid", "hybrid1"}:
                     state = session["state"]
-
-                    base_mode = _apply_basic_synth_mode(
+                    _apply_play_timbre(
                         config,
                         audio_engine,
-                        str(
-                            state.get("base_synth_preset")
-                            or getattr(config, "BASIC_HYBRID1_SYNTH_MODE", "clarinet")
-                        ),
+                        state,
+                        str(state.get("base_synth_preset") or getattr(config, "PRO_TIMBRE_PRESET", "sustain_piano")),
                     )
-
-                    state["base_synth_preset"] = base_mode
-                    state["performance_mode"] = "crisp_piano" if base_mode == "piano" else "enhanced"
                 elif session["mode"] in {"hybrid", "hybrid1", "hybrid2"}:
                     _apply_professional_synth_mode(
                         config,
@@ -935,7 +962,7 @@ def main() -> None:
                         guide = session.get("guide")
                     control = _calibration_idle_control()
                     _silence_audio(audio_engine, reset=True)
-                    active_renderer = mixure_renderer if edition == "basic" and mode in {"hybrid", "hybrid1"} else renderer
+                    active_renderer = mixure_renderer if mode in {"hybrid", "hybrid1", "hybrid2"} else renderer
                     canvas = active_renderer.draw(
                         frame,
                         hands,
@@ -957,8 +984,11 @@ def main() -> None:
                         break
                     continue
 
-                if edition == "basic" and mode in {"hybrid", "hybrid1"} and session.get("score_songs"):
+                has_controls_menu = mode in {"hybrid", "hybrid1", "hybrid2"} and edition in {"basic", "professional"}
+                has_song_controls = edition == "basic" and mode in {"hybrid", "hybrid1"} and bool(session.get("score_songs"))
+                if has_controls_menu:
                     state["controls_expanded"] = now < float(state.get("controls_menu_open_until") or 0.0)
+                    state["has_song_controls"] = has_song_controls
                     score_buttons_probe = build_control_buttons(
                         config.FRAME_WIDTH,
                         config.FRAME_HEIGHT,
@@ -976,7 +1006,21 @@ def main() -> None:
                             feature_flags = state["feature_toggles"]
                             feature_flags["metronome"] = not bool(feature_flags.get("metronome", False))
                             state["controls_menu_open_until"] = now + 5.0
-                        elif action_id == "crisp_piano":
+                        elif action_id == "timbre":
+                            next_preset = _next_timbre_preset(
+                                state.get("base_synth_preset")
+                                or getattr(config, "PRO_TIMBRE_PRESET", "sustain_piano")
+                            )
+                            _apply_play_timbre(config, audio_engine, state, next_preset)
+                            _silence_audio(audio_engine, reset=True)
+                            state["controls_menu_open_until"] = now + 5.0
+                        elif action_id == "volume_down":
+                            _adjust_max_volume(config, state, -0.05)
+                            state["controls_menu_open_until"] = now + 5.0
+                        elif action_id == "volume_up":
+                            _adjust_max_volume(config, state, 0.05)
+                            state["controls_menu_open_until"] = now + 5.0
+                        elif False:
                             piano_enabled = str(state.get("performance_mode", "enhanced")) == "crisp_piano"
 
                             if piano_enabled:
@@ -992,7 +1036,7 @@ def main() -> None:
 
                             _silence_audio(audio_engine, reset=True)
                             state["controls_menu_open_until"] = now + 5.0
-                        elif action_id in {"restart", "pause", "speed_down", "speed_up"} and guide is not None:
+                        elif action_id in {"restart", "pause", "speed_down", "speed_up"} and guide is not None and has_song_controls:
                             if action_id == "restart" and hasattr(guide, "restart"):
                                 guide.restart(now)
                             elif action_id == "pause" and hasattr(guide, "toggle_pause"):
@@ -1008,7 +1052,7 @@ def main() -> None:
                                 session["score_speed"] = guide.set_speed_multiplier(now, speed)
                                 state["guide_speed_multiplier"] = session["score_speed"]
                             state["controls_menu_open_until"] = now + 5.0
-                        elif action_id in {"next_song", "prev_song"}:
+                        elif action_id in {"next_song", "prev_song"} and has_song_controls:
                             songs = session.get("score_songs") or []
                             if songs:
                                 index = int(session.get("score_song_index", 0))
@@ -1017,7 +1061,7 @@ def main() -> None:
                                 recorder = session.get("recorder")
                                 old_flags = dict(state.get("feature_toggles") or {})
                                 old_mode = str(state.get("performance_mode") or "enhanced")
-                                old_base_mode = str(state.get("base_synth_preset") or "clarinet")
+                                old_base_mode = str(state.get("base_synth_preset") or getattr(config, "PRO_TIMBRE_PRESET", "sustain_piano"))
                                 old_expanded = bool(state.get("controls_expanded", False))
                                 old_speed = float(session.get("score_speed", 1.0))
                                 old_record = bool(session.get("record_performance", False))
@@ -1032,7 +1076,7 @@ def main() -> None:
                                 session["record_performance"] = old_record
                                 state = session["state"]
                                 state["feature_toggles"].update(old_flags)
-                                state["base_synth_preset"] = _apply_basic_synth_mode(config, audio_engine, old_base_mode)
+                                _apply_play_timbre(config, audio_engine, state, old_base_mode)
                                 state["performance_mode"] = old_mode
                                 state["controls_expanded"] = old_expanded
                                 state["mixure_last_click_id"] = old_click_id
@@ -1056,8 +1100,9 @@ def main() -> None:
                 feature_flags = state["feature_toggles"]
                 disabled_ids = {"metronome"} if guide_overlay is None else set()
                 selector_point = None
-                if edition == "basic" and mode in {"hybrid", "hybrid1"} and session.get("score_songs"):
+                if has_controls_menu:
                     state["controls_expanded"] = now < float(state.get("controls_menu_open_until") or 0.0)
+                    state["has_song_controls"] = has_song_controls
                     buttons = build_control_buttons(
                         config.FRAME_WIDTH,
                         config.FRAME_HEIGHT,
@@ -1119,7 +1164,7 @@ def main() -> None:
                 else:
                     _update_audio_from_control(audio_engine, control, config)
 
-                active_renderer = mixure_renderer if edition == "basic" and mode in {"hybrid", "hybrid1"} else renderer
+                active_renderer = mixure_renderer if mode in {"hybrid", "hybrid1", "hybrid2"} else renderer
                 canvas = active_renderer.draw(
                     frame,
                     hands,

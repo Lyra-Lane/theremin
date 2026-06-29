@@ -32,7 +32,7 @@ TIMBRE_PRESETS = {
     ),
     "mixure_piano": TimbrePreset(
         preset_id="mixure_piano",
-        label="Mixure Piano",
+        label="Piano",
         harmonics=((1, 1.0), (2, 0.58), (3, 0.34), (4, 0.20), (5, 0.12), (6, 0.08)),
         trigger_volume=0.46,
         attack_time=0.006,

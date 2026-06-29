@@ -393,7 +393,11 @@ class UIManager:
                 self.page = UIPage.PLAY_READY
         elif hit_id.startswith("song:"):
             self.selected_song_key = hit_id.split(":", 1)[1]
-            self.page = UIPage.PLAY_READY
+            if self.selected_edition == "basic" and self.selected_mode == "hybrid1":
+                self._sync_pro_form_from_config()
+                self.page = UIPage.PRO_SETUP
+            else:
+                self.page = UIPage.PLAY_READY
         elif hit_id == "score_import":
             self.status_message = (
                 "AI import: run tools_mixure/convert_jianpu_images_qwenvl.py, "
@@ -485,6 +489,12 @@ class UIManager:
         self.error_message = ""
 
     def _submit_pro_setup(self) -> None:
+        if self.selected_edition == "basic" and self.selected_mode == "hybrid1":
+            self.config.PRO_TIMBRE_PRESET = normalise_timbre_preset(self.pro_timbre)
+            self.page = UIPage.PLAY_READY
+            self.error_message = ""
+            return
+
         try:
             notes = build_major_scale_pitch_notes(self.pro_pitch_low, self.pro_pitch_high)
         except ValueError as exc:
@@ -927,8 +937,8 @@ class UIManager:
         x0 = (w - card_w * 2 - gap) // 2
         y0 = max(132, (h - card_h) // 2)
         specs = (
-            ("basic", "Basic", "Score-guided Hybrid1", "Right distance melody, left gesture chords, mixure score guide."),
-            ("professional", "Professional", "Hybrid1 + Hybrid2", "Custom pitch range, timbres, right-hand gesture melody."),
+            ("basic", "Trajectory Play", "Score-guided mode", "Right distance melody, left gesture chords, mixure score guide."),
+            ("professional", "Free Play", "Hybrid1 + Hybrid2", "Custom pitch range, timbres, right-hand gesture melody."),
         )
         for index, (edition, title, subtitle, body) in enumerate(specs):
             rect = (x0 + index * (card_w + gap), y0, x0 + index * (card_w + gap) + card_w, y0 + card_h)
@@ -945,7 +955,7 @@ class UIManager:
     def _draw_preview(self, frame) -> None:
         h, w = frame.shape[:2]
         cv2.putText(frame, "Gesture Theremin", (28, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.84, (235, 242, 250), 2, cv2.LINE_AA)
-        edition_label = "Basic Version" if self.selected_edition == "basic" else "Professional Version"
+        edition_label = "Trajectory Play" if self.selected_edition == "basic" else "Free Play"
         cv2.putText(frame, edition_label, (30, 74), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (132, 225, 165), 1, cv2.LINE_AA)
         if self.status_message:
             cv2.putText(frame, self.status_message[:48], (28, 102), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (160, 220, 255), 1, cv2.LINE_AA)
@@ -974,6 +984,9 @@ class UIManager:
         cv2.putText(frame, self.selected_edition.title(), (x0 + 18, y0 + 58), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (130, 225, 165), 1, cv2.LINE_AA)
         y = y0 + 76
         for mode_id, label, icon, hint in specs:
+            if self.selected_edition == "basic" and mode_id == "hybrid1":
+                label = "Trajectory Play"
+                hint = "Score-guided right melody + left chords"
             rect = (x0 + 14, y, x1 - 14, y + row_h)
             self.buttons[f"mode:{mode_id}"] = UIButton(f"mode:{mode_id}", rect)
             selected = mode_id == self.selected_mode
@@ -996,7 +1009,7 @@ class UIManager:
         if self.selected_edition == "basic":
             return tuple(
                 item for item in MODE_SPECS
-                if item[0] in {"free", "learning", "hybrid1"}
+                if item[0] in {"learning", "hybrid1"}
             )
 
         return tuple(
@@ -1285,35 +1298,39 @@ class UIManager:
         x1, y1 = x0 + panel_w, min(h - 36, y0 + 430)
         _draw_translucent_rect(frame, (x0, y0, x1, y1), (10, 16, 28), 0.82)
         _draw_round_rect(frame, (x0, y0, x1, y1), (78, 92, 116), 14, 1)
-        cv2.putText(frame, "Professional Hybrid Setup", (x0 + 28, y0 + 42), cv2.FONT_HERSHEY_SIMPLEX, 0.76, (242, 246, 250), 2, cv2.LINE_AA)
-        mode_text = "Hybrid 1: right-hand distance melody" if self.selected_mode == "hybrid1" else "Hybrid 2: right-hand gesture melody"
+        basic_hybrid = self.selected_edition == "basic" and self.selected_mode == "hybrid1"
+        setup_title = "Trajectory Play Setup" if basic_hybrid else "Professional Hybrid Setup"
+        cv2.putText(frame, setup_title, (x0 + 28, y0 + 42), cv2.FONT_HERSHEY_SIMPLEX, 0.76, (242, 246, 250), 2, cv2.LINE_AA)
+        mode_text = "Choose timbre before playing" if basic_hybrid else ("Hybrid 1: right-hand distance melody" if self.selected_mode == "hybrid1" else "Hybrid 2: right-hand gesture melody")
         cv2.putText(frame, mode_text, (x0 + 28, y0 + 74), cv2.FONT_HERSHEY_SIMPLEX, 0.47, (174, 200, 230), 1, cv2.LINE_AA)
 
-        low_rect = (x0 + 34, y0 + 118, x0 + 250, y0 + 162)
-        high_rect = (x0 + 272, y0 + 118, x0 + 488, y0 + 162)
-        self.buttons["pro_low"] = UIButton("pro_low", low_rect)
-        self.buttons["pro_high"] = UIButton("pro_high", high_rect)
-        self._draw_input(frame, low_rect, "Low note C4", self.pro_pitch_low, self.active_input == "pro_low")
-        self._draw_input(frame, high_rect, "High note G4", self.pro_pitch_high, self.active_input == "pro_high")
+        if not basic_hybrid:
+            low_rect = (x0 + 34, y0 + 118, x0 + 250, y0 + 162)
+            high_rect = (x0 + 272, y0 + 118, x0 + 488, y0 + 162)
+            self.buttons["pro_low"] = UIButton("pro_low", low_rect)
+            self.buttons["pro_high"] = UIButton("pro_high", high_rect)
+            self._draw_input(frame, low_rect, "Low note C4", self.pro_pitch_low, self.active_input == "pro_low")
+            self._draw_input(frame, high_rect, "High note G4", self.pro_pitch_high, self.active_input == "pro_high")
 
-        default_rect = (x0 + 510, y0 + 118, x1 - 34, y0 + 162)
-        self.buttons["pro_default"] = UIButton("pro_default", default_rect)
-        self._draw_small_button(frame, default_rect, "Default", False)
+            default_rect = (x0 + 510, y0 + 118, x1 - 34, y0 + 162)
+            self.buttons["pro_default"] = UIButton("pro_default", default_rect)
+            self._draw_small_button(frame, default_rect, "Default", False)
 
-        try:
-            notes = build_major_scale_pitch_notes(self.pro_pitch_low, self.pro_pitch_high)
-            note_text = "  ".join(midi_to_note_name(note) for note in notes)
-            preview_color = (128, 235, 170)
-            preview_text = f"Major scale palette: {note_text}"
-        except ValueError as exc:
-            preview_color = (95, 120, 255)
-            preview_text = str(exc)
-        cv2.putText(frame, preview_text[:82], (x0 + 34, y0 + 198), cv2.FONT_HERSHEY_SIMPLEX, 0.47, preview_color, 1, cv2.LINE_AA)
+            try:
+                notes = build_major_scale_pitch_notes(self.pro_pitch_low, self.pro_pitch_high)
+                note_text = "  ".join(midi_to_note_name(note) for note in notes)
+                preview_color = (128, 235, 170)
+                preview_text = f"Major scale palette: {note_text}"
+            except ValueError as exc:
+                preview_color = (95, 120, 255)
+                preview_text = str(exc)
+            cv2.putText(frame, preview_text[:82], (x0 + 34, y0 + 198), cv2.FONT_HERSHEY_SIMPLEX, 0.47, preview_color, 1, cv2.LINE_AA)
 
-        cv2.putText(frame, "Timbre", (x0 + 34, y0 + 244), cv2.FONT_HERSHEY_SIMPLEX, 0.60, (232, 240, 248), 1, cv2.LINE_AA)
+        timbre_label_y = y0 + (136 if basic_hybrid else 244)
+        cv2.putText(frame, "Timbre", (x0 + 34, timbre_label_y), cv2.FONT_HERSHEY_SIMPLEX, 0.60, (232, 240, 248), 1, cv2.LINE_AA)
         timbre_ids = ("sustain_piano", "mixure_piano", "mixure_clarinet")
         card_w = (panel_w - 92) // 3
-        card_y0 = y0 + 266
+        card_y0 = y0 + (160 if basic_hybrid else 266)
         for index, preset_id in enumerate(timbre_ids):
             rect = (x0 + 34 + index * (card_w + 12), card_y0, x0 + 34 + index * (card_w + 12) + card_w, card_y0 + 62)
             self.buttons[f"pro_timbre:{preset_id}"] = UIButton(f"pro_timbre:{preset_id}", rect)
@@ -1332,7 +1349,7 @@ class UIManager:
 
         if self.error_message:
             cv2.putText(frame, self.error_message[:72], (x0 + 34, y1 - 84), cv2.FONT_HERSHEY_SIMPLEX, 0.47, (95, 120, 255), 1, cv2.LINE_AA)
-        else:
+        elif not basic_hybrid:
             cv2.putText(frame, "Notes are generated from the major scale and shown evenly around the pitch ring.", (x0 + 34, y1 - 84), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (176, 190, 208), 1, cv2.LINE_AA)
 
         cancel = (x1 - 250, y1 - 58, x1 - 140, y1 - 18)
@@ -1359,7 +1376,9 @@ class UIManager:
         cv2.putText(frame, status, (24, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.58, color, 1, cv2.LINE_AA)
         if play:
             instruction = "Press SPACE to start"
-            if self.selected_mode in {"hybrid1", "hybrid2"}:
+            if self.selected_edition == "basic" and self.selected_mode == "hybrid1":
+                instruction = f"{timbre_label(self.pro_timbre)}  |  Press SPACE to start"
+            elif self.selected_mode in {"hybrid1", "hybrid2"}:
                 instruction = (
                     f"{self.pro_pitch_low}-{self.pro_pitch_high}  "
                     f"{timbre_label(self.pro_timbre)}  |  Press SPACE to start"
@@ -1502,6 +1521,8 @@ class UIManager:
         del control
 
     def _mode_title(self, mode: str) -> str:
+        if mode == "hybrid1" and self.selected_edition == "basic":
+            return "Trajectory Play"
         return {
             "free": "Free play",
             "trajectory": "Trajectory guide",

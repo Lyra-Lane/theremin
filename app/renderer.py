@@ -585,6 +585,9 @@ class Renderer:
     ) -> None:
         for button in buttons:
             x0, y0, x1, y1 = button.rect
+            button_h = max(1, y1 - y0)
+            label_y = y0 + max(15, int(button_h * 0.42))
+            state_y = y0 + max(29, int(button_h * 0.82))
             enabled = bool(getattr(button, "enabled", getattr(button, "active", False)))
             available = bool(getattr(button, "available", True))
             base_color = (32, 54, 84) if enabled else (34, 34, 42)
@@ -609,21 +612,21 @@ class Renderer:
             cv2.putText(
                 frame,
                 label,
-                (x0 + 14, y0 + 21),
+                (x0 + 12, label_y),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.58,
+                0.48,
                 self.text_color if available else self.dim_color,
-                2,
+                1,
                 cv2.LINE_AA,
             )
             cv2.putText(
                 frame,
                 state_text,
-                (x0 + 14, y0 + 40),
+                (x0 + 12, state_y),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.55,
+                0.42,
                 border_color,
-                2,
+                1,
                 cv2.LINE_AA,
             )
             if getattr(button, "hovered", False) and available:
@@ -631,9 +634,9 @@ class Renderer:
                 cv2.putText(
                     frame,
                     f"{remaining * float(getattr(config, 'UI_BUTTON_HOLD_SECONDS', 5.0)):.1f}s",
-                    (x1 - 60, y0 + 31),
+                    (x1 - 52, y0 + max(24, int(button_h * 0.68))),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.46,
+                    0.40,
                     (220, 235, 255),
                     1,
                     cv2.LINE_AA,
